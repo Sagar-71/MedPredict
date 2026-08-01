@@ -87,6 +87,44 @@ ensembles on every metric, is far more interpretable (coefficients vs. SHAP-only
 trains in seconds instead of minutes, and — per the numbers above — the added
 complexity of RF/XGBoost bought nothing.
 
+## Calibration
+
+Reproduce: `python -m src.evaluate`
+
+Final hyperparameters fixed by running the same grid search (`C` over 13 log-spaced
+values) once on the full 734-row training set: **C = 1.0**. (Distinct from the
+per-fold search in Phase 3/4, which is for *estimating performance*; this is for
+producing the one pipeline that calibration, interpretability, and the API use.)
+
+Raw probabilities vs. Platt scaling (sigmoid) vs. isotonic regression, compared on
+identical out-of-fold predictions from a 10-fold `StratifiedKFold` (paired, same
+fold assignments for all three — required since `cross_val_predict` needs each row
+predicted exactly once, which repeated CV can't give):
+
+| Method | Brier (mean ± std, 10 folds) | Wilcoxon p vs. raw |
+|--------|-------------------------------|----------------------|
+| Raw (uncalibrated) | 0.1422 ± 0.0295 | — |
+| Platt scaling (sigmoid) | 0.1423 ± 0.0285 | 0.625 (not significant) |
+| Isotonic regression | 0.1433 ± 0.0310 | 0.275 (not significant) |
+
+![Calibration curve](reports/calibration_curve.png)
+
+**Finding: post-hoc calibration doesn't help here, and that's expected, not a bug.**
+Logistic regression is fit by minimizing log-loss, a proper scoring rule that already
+pushes predicted probabilities toward being calibrated by construction — unlike, say,
+SVMs or tree ensembles, which are well known to need Platt/isotonic correction. The
+reliability diagram confirms it: raw, Platt, and isotonic curves are visually
+indistinguishable and all track close to the diagonal, with a mild, consistent dip
+in the low-probability region (predicted ~0.1-0.2 but observed rate closer to
+~0.15-0.2) shared by all three methods — a real, small overconfidence-at-the-low-end
+pattern, not something calibration fixed because it isn't a calibration artifact.
+Isotonic regression is very slightly *worse* on this data (though not significantly),
+consistent with it being the more flexible, more data-hungry of the two methods —
+734 training rows split across 10 calibration folds gives it less to work with.
+
+**Decision: ship the raw (uncalibrated) logistic regression.** Adding a calibration
+step would add complexity and a second fitting stage for no measurable benefit.
+
 ## What I'd do differently with more data
 
 *(to be filled in once later phases give more to compare against)*

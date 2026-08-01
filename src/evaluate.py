@@ -1,19 +1,27 @@
 """Cross-validated metric computation and summarization with fold-level spread.
 
-Phase 3 scope: ROC AUC, PR AUC, Brier score, each reported as mean plus an empirical
-95% interval across outer CV folds -- not a single point estimate. Calibration curves
-and threshold-based confusion matrices are added in later phases (5 and beyond) once
-there's a chosen model and a stated clinical reason for the threshold.
+Phase 3/4: ROC AUC, PR AUC, Brier score via nested CV, mean plus an empirical 95%
+interval across outer folds -- not a single point estimate -- plus paired model
+comparison. Phase 5: calibration curves and Brier score before/after Platt scaling
+and isotonic regression. Threshold-based confusion matrices are for a later phase,
+once there's a stated clinical reason for the threshold.
 """
 
+import matplotlib
+
+matplotlib.use("Agg")  # headless-safe: no display needed to render and save PNGs
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy import stats
+from sklearn.calibration import CalibratedClassifierCV, calibration_curve
 from sklearn.metrics import brier_score_loss, make_scorer
 from sklearn.model_selection import (
     GridSearchCV,
     RepeatedStratifiedKFold,
     StratifiedKFold,
+    cross_val_predict,
     cross_validate,
 )
 
@@ -130,3 +138,108 @@ def compare_models(results_by_model: dict, baseline: str, alpha: float = 0.05) -
                 f"significant_bonferroni (p<{corrected_alpha:.4f})": p_value < corrected_alpha,
             })
     return pd.DataFrame(rows).set_index(["model", "metric"])
+
+
+# --- Phase 5: calibration ---
+#
+# "Before" and "after" are compared on identical out-of-fold predictions: a single
+# (non-repeated) StratifiedKFold is used because cross_val_predict requires each row
+# be predicted exactly once, which repeated CV can't give (a row lands in multiple
+# test folds across repeats). All three variants (raw, Platt/sigmoid, isotonic) reuse
+# the same fold assignments, so the per-fold Brier comparison below is paired, same
+# logic as compare_models() above.
+
+CALIBRATION_CV_SPLITS = 10
+CALIBRATION_METHODS = {"raw": None, "platt_sigmoid": "sigmoid", "isotonic": "isotonic"}
+
+
+def select_final_hyperparameters(pipeline, param_grid: dict, X: pd.DataFrame, y: pd.Series):
+    """Fix one set of hyperparameters using the full training set (test set is a
+    separate file, untouched -- no leakage). This is 'the' model that calibration,
+    interpretability, and the API will use downstream; distinct from the per-fold
+    hyperparameter search in run_nested_cv(), which is for *estimating performance*,
+    not for producing a single deployable estimator.
+    """
+    search = GridSearchCV(
+        pipeline,
+        param_grid=param_grid,
+        scoring="roc_auc",
+        cv=StratifiedKFold(n_splits=config.INNER_CV_SPLITS, shuffle=True, random_state=config.RANDOM_SEED),
+        n_jobs=-1,
+        refit=True,
+    )
+    search.fit(X, y)
+    print(f"Final hyperparameters (selected on full {len(X)}-row training set): {search.best_params_}")
+    return search.best_estimator_
+
+
+def _per_fold_brier(y: pd.Series, oof_proba: np.ndarray, cv, X: pd.DataFrame) -> np.ndarray:
+    y_arr = np.asarray(y)
+    return np.array([
+        brier_score_loss(y_arr[test_idx], oof_proba[test_idx])
+        for _, test_idx in cv.split(X, y)
+    ])
+
+
+def run_calibration_analysis(best_pipeline, X: pd.DataFrame, y: pd.Series) -> dict:
+    """Out-of-fold probabilities and per-fold Brier score for raw / Platt / isotonic.
+
+    cross_val_predict clones+refits the estimator per fold internally, so passing
+    an already-fit `best_pipeline` as the template is safe -- its fitted state is
+    discarded, only its hyperparameters are reused.
+    """
+    cv = StratifiedKFold(n_splits=CALIBRATION_CV_SPLITS, shuffle=True, random_state=config.RANDOM_SEED)
+
+    results = {}
+    for name, method in CALIBRATION_METHODS.items():
+        estimator = best_pipeline if method is None else CalibratedClassifierCV(
+            best_pipeline, method=method, cv=5,
+        )
+        oof_proba = cross_val_predict(estimator, X, y, cv=cv, method="predict_proba", n_jobs=-1)[:, 1]
+        fold_brier = _per_fold_brier(y, oof_proba, cv, X)
+        results[name] = {"oof_proba": oof_proba, "fold_brier": fold_brier}
+        print(f"{name}: Brier = {fold_brier.mean():.4f} +/- {fold_brier.std(ddof=1):.4f} "
+              f"(mean +/- std across {CALIBRATION_CV_SPLITS} folds)")
+    return results
+
+
+def plot_calibration_curves(y: pd.Series, calibration_results: dict, save_path) -> None:
+    fig, ax = plt.subplots(figsize=(6, 6))
+    ax.plot([0, 1], [0, 1], linestyle="--", color="gray", label="Perfectly calibrated")
+
+    for name, result in calibration_results.items():
+        frac_pos, mean_pred = calibration_curve(y, result["oof_proba"], n_bins=10, strategy="quantile")
+        ax.plot(mean_pred, frac_pos, marker="o", label=name)
+
+    ax.set_xlabel("Mean predicted probability")
+    ax.set_ylabel("Fraction of positives")
+    ax.set_title("Calibration curve (10-fold out-of-fold predictions, training set)")
+    ax.legend()
+    fig.tight_layout()
+
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(save_path, dpi=150)
+    plt.close(fig)
+    print(f"Saved calibration curve to {save_path}")
+
+
+if __name__ == "__main__":
+    from src import train  # deferred: train.py imports this module at its own top level
+
+    X, y = train.load_train_data()
+    best_pipeline = select_final_hyperparameters(
+        train.build_logreg_pipeline(), train.LOGREG_PARAM_GRID, X, y,
+    )
+
+    print(f"\nCalibration analysis ({CALIBRATION_CV_SPLITS}-fold out-of-fold, "
+          f"paired across raw/Platt/isotonic):")
+    calibration_results = run_calibration_analysis(best_pipeline, X, y)
+
+    plot_calibration_curves(y, calibration_results, config.REPORTS_DIR / "calibration_curve.png")
+
+    print("\nBrier score summary:")
+    summary = pd.DataFrame({
+        name: {"mean": r["fold_brier"].mean(), "std": r["fold_brier"].std(ddof=1)}
+        for name, r in calibration_results.items()
+    }).T
+    print(summary.to_string())
