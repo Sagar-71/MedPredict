@@ -109,3 +109,18 @@ FEATURE_COLUMNS = [
 TEST_SIZE = 0.2
 TRAIN_CSV = DATA_PROCESSED_DIR / "train.csv"
 TEST_CSV = DATA_PROCESSED_DIR / "test.csv"
+
+# Column roles for preprocessing.py's ColumnTransformer.
+NUMERIC_CONTINUOUS_COLUMNS = ["age", "trestbps", "chol", "thalach", "oldpeak"]
+BINARY_COLUMNS = ["sex", "fbs", "exang"]
+NOMINAL_CATEGORICAL_COLUMNS = ["cp", "restecg", "slope"]
+
+# Nested CV settings shared by every model (Phase 3 baseline and Phase 4 comparison),
+# so the baseline gets the same tuning budget as everything that has to beat it.
+OUTER_CV_SPLITS = 5
+OUTER_CV_REPEATS = 10
+INNER_CV_SPLITS = 5
+CV_SCORING = {
+    "roc_auc": "roc_auc",
+    "pr_auc": "average_precision",
+}
