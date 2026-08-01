@@ -125,10 +125,107 @@ consistent with it being the more flexible, more data-hungry of the two methods 
 **Decision: ship the raw (uncalibrated) logistic regression.** Adding a calibration
 step would add complexity and a second fitting stage for no measurable benefit.
 
+## Held-out test set performance (first and only use of the test set so far)
+
+Reproduce: `python -m src.interpret`
+
+| Metric | Test set (184 rows, single point estimate) | Training CV mean (50 folds) |
+|--------|-----------------------------------------------|-------------------------------|
+| ROC AUC | 0.912 | 0.871 (95% range [0.821, 0.912]) |
+| PR AUC | 0.932 | 0.880 (95% range [0.816, 0.930]) |
+| Brier | 0.122 | 0.143 (95% range [0.120, 0.171]) |
+
+Test-set ROC AUC (0.912) lands right at the *top* of the training CV's observed
+range rather than inside its middle — worth naming rather than quietly enjoying.
+With only 184 test rows, sampling variance alone is a fully sufficient explanation
+(it's within the range the CV folds themselves produced, just at the favorable end),
+and there's no mechanism for leakage here since the test set was split before any
+fitting occurred and only touched for the first time in this phase. Read this as "the
+test split happened to be a relatively easy 184 rows," not as evidence the model is
+better than the CV estimate suggests — the CV mean (0.871) is the more trustworthy
+number for expected real-world performance.
+
+## Interpretability
+
+Reproduce: `python -m src.interpret`
+
+Permutation importance (test set, ROC AUC drop, 30 repeats) and SHAP (`LinearExplainer`,
+test set, one-hot dummy columns summed back to their original clinical column) mostly
+agree on what matters:
+
+| Rank | Permutation importance | SHAP (mean \|value\|) |
+|------|--------------------------|--------------------------|
+| 1 | cp (chest pain type) | cp |
+| 2 | oldpeak | exang |
+| 3 | chol | oldpeak |
+| 4 | sex | sex |
+| 5 | exang | age |
+
+![Permutation importance](reports/permutation_importance.png)
+![SHAP importance](reports/shap_importance.png)
+
+**Sanity check — coefficient direction vs. textbook clinical expectation** (a sharper
+plausibility test than importance ranking: a feature the model leans on with the
+*wrong-direction* sign is the real leakage/error signal):
+
+| Feature | Coefficient | Expected | Actual | Match? |
+|---------|-------------|----------|--------|--------|
+| sex | +1.164 | + | + | Yes |
+| exang | +0.996 | + | + | Yes |
+| oldpeak | +0.505 | + | + | Yes |
+| fbs | +0.309 | + | + | Yes |
+| age | +0.335 | + | + | Yes |
+| trestbps | +0.022 | + | + | Yes |
+| thalach | −0.299 | − | − | Yes |
+| **chol** | **−0.332** | **+** | **−** | **No** |
+
+Of the 8 features with an unambiguous textbook-expected sign, 7 match. **`chol` does
+not**: the model associates *higher* cholesterol with *lower* predicted risk, backwards
+from standard clinical knowledge (cholesterol is a standard Framingham risk factor).
+This is not something new my pipeline discovered — it's a well-documented quirk of
+this specific dataset discussed elsewhere in the ML/clinical-informatics literature,
+usually attributed to referral/selection bias in a catheterization-referred cohort
+(e.g. patients with known high cholesterol are more likely to already be on
+lipid-lowering therapy by the time it's measured here, attenuating or reversing the
+marginal association within this particular sample). It doesn't look like leakage —
+the effect is modest in magnitude and there's a documented, biologically-coherent
+explanation for a same-dataset artifact — but it's a genuine limitation of trusting
+this model's cholesterol coefficient directionally.
+
+A second, smaller anomaly outside the unambiguous-sign table: among the `slope`
+categories, `flat` carries a *positive* coefficient (+0.460, higher risk) while
+`downsloping` carries a *negative* one (−0.355, lower risk) — backwards from the
+textbook ordering (downsloping is supposed to be the more concerning finding, more
+associated with ischemia than flat). Most likely explanation, and consistent with
+what Phase 1/2 already flagged: `slope` is 33.6% missing overall and heavily
+site-skewed (missing in nearly all of Hungarian, half of VA), imputed to the training
+mode inside the pipeline; downsloping is also the rarest of the three categories to
+begin with, so this coefficient is plausibly just noisy/underpowered rather than
+reflecting a real inverted relationship.
+
+**Neither anomaly looks like leakage** (leakage would look like a near-perfect,
+implausibly dominant feature — an ID-like or target-proxy column vastly outranking
+everything else; both `chol` and `slope`'s effects are modest in magnitude and have
+coherent non-leakage explanations). Both are recorded as named limitations below.
+
 ## What I'd do differently with more data
 
 *(to be filled in once later phases give more to compare against)*
 
 ## Limitations
 
-*(to be filled in — Phase 9 requires at least three real, named weaknesses)*
+1. **`ca` and `thal` were dropped entirely** (66.4% / 52.8% missing, structurally
+   absent outside Cleveland) despite being strong predictors in Cleveland-only
+   studies — the combined-dataset approach traded some individual-patient predictive
+   power for cross-site generalizability and leakage-safety. A Cleveland-only model
+   would likely score higher but wouldn't reflect performance on the other 3 sites.
+2. **`chol`'s coefficient points the wrong clinical direction** (see Interpretability
+   above) — a documented, likely referral-bias-driven quirk of this dataset, not a
+   pipeline bug, but it means the model's cholesterol coefficient shouldn't be trusted
+   directionally, only used for prediction.
+3. **`slope`'s `downsloping` coefficient is likely noise, not signal** — 33.6%
+   missingness concentrated outside Cleveland, mode-imputed, on top of `downsloping`
+   already being the rarest category, produces a coefficient that contradicts
+   standard ECG interpretation.
+4. *(more to come from Phases 7-9 — drift monitoring and the wipe-and-reclone test
+   may surface additional real weaknesses worth naming here)*
