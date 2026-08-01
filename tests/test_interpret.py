@@ -49,8 +49,12 @@ def test_shap_importance_grouped_back_to_original_columns(fitted_pipeline, train
     assert (importance_df["mean_abs_shap"] >= 0).all()
 
 
-def test_coefficient_sign_check_flags_known_chol_inversion(fitted_pipeline):
+def test_coefficient_sign_check_chol_matches_after_zero_as_missing_fix(fitted_pipeline):
+    # Regression test for the Phase 9 fix: chol had 172/918 rows with a fabricated
+    # 0 (missing encoded as zero, not a real measurement), which pushed its
+    # coefficient in the wrong direction. Fixed in apply_data_decisions() by
+    # treating chol==0 as NaN; this asserts it stays fixed. See RESULTS.md.
     sign_df = interpret.check_coefficient_signs(fitted_pipeline)
     assert set(sign_df["feature"]) == set(interpret.EXPECTED_COEF_SIGN)
     chol_row = sign_df.set_index("feature").loc["chol"]
-    assert not chol_row["matches_expectation"]  # documented dataset quirk, see RESULTS.md
+    assert chol_row["matches_expectation"]

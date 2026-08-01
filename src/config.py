@@ -94,7 +94,18 @@ DATA_DICTIONARY = {
 #    (fit on training folds only) -- 66% coverage is workable, unlike ca/thal.
 # 4. Exact duplicate rows (2 pairs, identical across all 14 columns) dropped, keeping
 #    the first occurrence, before the train/test split.
+# 5. 'chol'==0 and 'trestbps'==0 treated as missing (NaN), not real measurements --
+#    a serum cholesterol or resting blood pressure of exactly 0 is not physiologically
+#    possible in a living patient. Found during Phase 9 (172/918 rows for chol, 100%
+#    of Switzerland + 24.5% of VA Long Beach; 1/918 for trestbps), missed by the
+#    Phase 1 missingness check because it only looked for NaN/'?', not implausible
+#    zero placeholders. This is the same category of quirk the project brief warned
+#    about upfront ("missing values encoded as ... zeros") -- caught late, fixed
+#    before shipping rather than left in. Values become NaN and flow through the
+#    existing median-imputation path in preprocessing.py's ColumnTransformer, same
+#    as any other missing numeric value.
 DROPPED_COLUMNS = ["ca", "thal"]
+ZERO_AS_MISSING_COLUMNS = ["chol", "trestbps"]
 RAW_TARGET_COLUMN = "num"
 BINARY_TARGET_COLUMN = "target"
 # 'site' is retained in train/test CSVs for provenance and the missingness/quirk

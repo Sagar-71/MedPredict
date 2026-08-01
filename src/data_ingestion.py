@@ -9,6 +9,7 @@ import io
 import urllib.error
 import urllib.request
 
+import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
@@ -87,11 +88,17 @@ def apply_data_decisions(df: pd.DataFrame) -> pd.DataFrame:
 
     out = out.drop(columns=config.DROPPED_COLUMNS)
 
+    zero_counts = {}
+    for col in config.ZERO_AS_MISSING_COLUMNS:
+        zero_counts[col] = int((out[col] == 0).sum())
+        out[col] = out[col].replace(0, np.nan).astype(float)
+
     out[config.BINARY_TARGET_COLUMN] = (out[config.RAW_TARGET_COLUMN] > 0).astype(int)
     out = out.drop(columns=[config.RAW_TARGET_COLUMN])
 
     print(f"apply_data_decisions: dropped {n_dropped_dupes} duplicate rows "
           f"({n_before} -> {len(out)}), dropped columns {config.DROPPED_COLUMNS}, "
+          f"zeroed-out-as-missing counts {zero_counts}, "
           f"binarized '{config.RAW_TARGET_COLUMN}' -> '{config.BINARY_TARGET_COLUMN}'")
     return out
 
