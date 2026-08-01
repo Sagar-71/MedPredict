@@ -6,6 +6,9 @@ __pycache__/
 data/raw/
 data/processed/
 mlruns/
+mlartifacts/
+mlflow.db
+mlflow_ui.log
 reports/
 *.egg-info/
 .ipynb_checkpoints/

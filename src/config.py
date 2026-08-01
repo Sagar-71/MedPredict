@@ -124,3 +124,10 @@ CV_SCORING = {
     "roc_auc": "roc_auc",
     "pr_auc": "average_precision",
 }
+
+# MLflow tracking store. mlflow>=3.x puts the plain filesystem store ("./mlruns" as a
+# tracking URI) into maintenance mode and raises unless MLFLOW_ALLOW_FILE_STORE=1 --
+# a sqlite DB is what mlflow itself recommends, and it's still fully local/serverless.
+MLFLOW_DB_PATH = PROJECT_ROOT / "mlflow.db"
+MLFLOW_TRACKING_URI = f"sqlite:///{MLFLOW_DB_PATH.as_posix()}"
+MLFLOW_EXPERIMENT_NAME = "medpredict-heart-disease"

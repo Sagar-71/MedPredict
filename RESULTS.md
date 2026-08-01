@@ -208,6 +208,41 @@ implausibly dominant feature — an ID-like or target-proxy column vastly outran
 everything else; both `chol` and `slope`'s effects are modest in magnitude and have
 coherent non-leakage explanations). Both are recorded as named limitations below.
 
+## Experiment tracking (MLflow)
+
+Reproduce: `python -m src.mlflow_tracking`, then `mlflow ui --backend-store-uri sqlite:///mlflow.db`
+
+Tracking store is a local sqlite DB (`mlflow.db`, gitignored, regenerable), not the
+plain filesystem store the mlflow docs usually show — mlflow 3.x puts the "./mlruns
+as a tracking URI" backend into maintenance mode and raises on it by default,
+recommending a database backend instead of silently falling back. Went with sqlite
+per mlflow's own recommendation rather than suppressing the exception.
+
+4 runs logged, one per model plus one for calibration/interpretability, each with
+every outer-CV fold logged as a step-metric (not just the mean), the final
+hyperparameters, and the fitted pipeline as a model artifact:
+
+| Run | roc_auc_mean | pr_auc_mean | brier_mean |
+|-----|--------------|-------------|------------|
+| logistic_regression | 0.8706 | 0.8798 | 0.1434 |
+| random_forest | 0.8708 | 0.8704 | 0.1474 |
+| xgboost | 0.8689 | 0.8688 | 0.1457 |
+| logistic_regression_calibration_and_interpretability | — | — | raw/platt/isotonic Brier + test-set metrics + 3 PNG artifacts |
+
+Numbers match Phases 3-6 exactly, as expected (same fixed seed, same code, just now
+persisted to MLflow instead of only stdout).
+
+One more real version-compatibility snag along the way: mlflow's sklearn flavor
+defaults to `skops` serialization (a security-hardened alternative to pickle), whose
+default trusted-type allowlist doesn't include `xgboost.core.Booster` /
+`xgboost.sklearn.XGBClassifier` (or even `numpy.dtype`, which shows up in any fitted
+`ColumnTransformer`) — it refused to save until those were explicitly passed via
+`skops_trusted_types`. All three are standard types from dependencies this project
+already trusts deliberately, not arbitrary third-party code, so trusting them
+explicitly is narrow, not "trust everything" -- verified by reloading the saved
+model via `mlflow.sklearn.load_model` and confirming it reproduces identical
+predictions.
+
 ## What I'd do differently with more data
 
 *(to be filled in once later phases give more to compare against)*
