@@ -243,6 +243,39 @@ explicitly is narrow, not "trust everything" -- verified by reloading the saved
 model via `mlflow.sklearn.load_model` and confirming it reproduces identical
 predictions.
 
+## Drift monitoring (Evidently)
+
+Reproduce: `python -m src.monitoring`
+
+A drift monitor that has never fired is untested, so this runs both directions:
+Evidently's `DataDriftPreset` (reference = 734-row training set, current = test set)
+against the real, unshifted test set first, then against a deliberately shifted copy
+(`age` shifted +15 years for every row) — same reference both times.
+
+| | Unshifted test set | Age shifted +15y |
+|---|---------------------|----------------------|
+| `age` p-value (K-S test) | 0.879 | **1.5e-46** |
+| `age` flagged drifted? | No | **Yes** |
+| Columns flagged / 11 | 1 (`slope`, p=0.033) | 2 (`age`, `slope`) |
+| Dataset drift share | 0.09 | 0.18 (both well under the preset's own 0.5 dataset-drift threshold) |
+
+**The monitor works as intended**: dead quiet on `age` with real, unshifted data
+(p=0.879), and overwhelmingly certain once shifted (p=1.5e-46) — full HTML reports
+at `reports/drift_report_unshifted.html` and `reports/drift_report_shifted.html`.
+
+One honest detail worth naming rather than hiding: `slope` is flagged as "drifted"
+(p=0.033) even on the real, unshifted train/test comparison. Checked whether this is
+a bug — it isn't: `slope`'s category proportions genuinely differ a bit between the
+734-row train and 184-row test split (e.g. category 1 is 23.6% of train vs. 16.3% of
+test), a plausible consequence of stratifying the split only on the target, not on
+`slope`/site, combined with `slope`'s missingness already being heavily site-skewed
+(Phase 1/2). With 11 columns tested independently at alpha=0.05, ~0.55 false
+positives are expected by chance alone even with zero real drift, so one column
+tripping is unremarkable, not a red flag — and it doesn't move the dataset-level
+share anywhere near the 0.5 threshold `DataDriftPreset` itself uses to call
+"dataset drift." Confirms the monitor is appropriately sensitive rather than either
+silent or trigger-happy.
+
 ## What I'd do differently with more data
 
 *(to be filled in once later phases give more to compare against)*
