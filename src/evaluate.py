@@ -8,6 +8,7 @@ there's a chosen model and a stated clinical reason for the threshold.
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 from sklearn.metrics import brier_score_loss, make_scorer
 from sklearn.model_selection import (
     GridSearchCV,
@@ -86,3 +87,46 @@ def summarize_fold_scores(raw_scores: dict) -> pd.DataFrame:
             "n_folds": len(scores),
         })
     return pd.DataFrame(rows).set_index("metric")
+
+
+def compare_models(results_by_model: dict, baseline: str, alpha: float = 0.05) -> pd.DataFrame:
+    """Paired comparison of each model against `baseline` on identical outer folds.
+
+    Because every model in results_by_model was scored with the same seeded
+    RepeatedStratifiedKFold on the same y, fold i means the same held-out rows for
+    every model -- so per-fold score differences are a valid paired sample, not an
+    independent one. Wilcoxon signed-rank test (not a paired t-test) is used since
+    CV fold scores aren't guaranteed normal and this is the standard recommendation
+    for comparing classifiers across folds (Demsar, 2006).
+
+    A Bonferroni-corrected threshold is also reported alongside the raw p-value,
+    since we run (n_models - 1) x n_metrics tests here.
+    """
+    metrics = list(next(iter(results_by_model.values())).keys())
+    other_models = [m for m in results_by_model if m != baseline]
+    n_comparisons = len(other_models) * len(metrics)
+    corrected_alpha = alpha / n_comparisons if n_comparisons else alpha
+
+    rows = []
+    for model in other_models:
+        for metric in metrics:
+            base_scores = np.asarray(results_by_model[baseline][metric])
+            model_scores = np.asarray(results_by_model[model][metric])
+            mean_diff = model_scores.mean() - base_scores.mean()
+            # brier is a loss (lower is better); flip sign so "positive diff = better" for all metrics
+            better_diff = -mean_diff if metric == "brier" else mean_diff
+            try:
+                stat, p_value = stats.wilcoxon(model_scores, base_scores)
+            except ValueError:
+                # all differences are zero
+                stat, p_value = np.nan, 1.0
+            rows.append({
+                "model": model,
+                "metric": metric,
+                "mean_diff_vs_baseline": mean_diff,
+                "better_than_baseline": better_diff > 0,
+                "wilcoxon_p": p_value,
+                "significant_raw (p<0.05)": p_value < alpha,
+                f"significant_bonferroni (p<{corrected_alpha:.4f})": p_value < corrected_alpha,
+            })
+    return pd.DataFrame(rows).set_index(["model", "metric"])
