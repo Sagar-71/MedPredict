@@ -82,3 +82,30 @@ DATA_DICTIONARY = {
                 "(0-4) -- the source documentation is internally inconsistent about this.",
     },
 }
+
+# --- Decisions made with the user after Phase 1 profiling (see RESULTS.md / commit log) ---
+#
+# 1. Target binarized: 0 stays 0 (no disease), 1-4 collapse to 1 (disease present).
+#    Forced in part by Hungarian (294 rows) never recording severity levels 2-4.
+# 2. 'ca' (66.4% missing) and 'thal' (52.8% missing) dropped entirely: missingness is
+#    structural-by-site (near-absent outside Cleveland), not random, so imputing them
+#    would let the model implicitly learn site identity rather than physiology.
+# 3. 'slope' (33.6% missing) kept, to be imputed inside the preprocessing Pipeline
+#    (fit on training folds only) -- 66% coverage is workable, unlike ca/thal.
+# 4. Exact duplicate rows (2 pairs, identical across all 14 columns) dropped, keeping
+#    the first occurrence, before the train/test split.
+DROPPED_COLUMNS = ["ca", "thal"]
+RAW_TARGET_COLUMN = "num"
+BINARY_TARGET_COLUMN = "target"
+# 'site' is retained in train/test CSVs for provenance and the missingness/quirk
+# narrative, but excluded from the feature set the model actually trains on: a
+# deployed model wouldn't know the originating hospital, and site is confounded
+# with missingness patterns in the columns we kept.
+NON_FEATURE_COLUMNS = ["site"]
+FEATURE_COLUMNS = [
+    c for c in COLUMN_NAMES if c not in DROPPED_COLUMNS and c != RAW_TARGET_COLUMN
+]
+
+TEST_SIZE = 0.2
+TRAIN_CSV = DATA_PROCESSED_DIR / "train.csv"
+TEST_CSV = DATA_PROCESSED_DIR / "test.csv"

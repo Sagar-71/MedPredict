@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 
 import pandas as pd
+from sklearn.model_selection import train_test_split
 
 from src import config
 
@@ -66,6 +67,54 @@ def validate_schema(df: pd.DataFrame) -> None:
 
     if errors:
         raise AssertionError("Schema validation failed:\n  " + "\n  ".join(errors))
+
+
+def apply_data_decisions(df: pd.DataFrame) -> pd.DataFrame:
+    """Deterministic, data-independent cleaning decided with the user in Phase 1.
+
+    Every operation here is a fixed rule (drop a named column, drop exact duplicate
+    rows, remap a value) -- none of it computes a statistic over the dataset (no
+    mean/median/mode/frequency), so it is safe to apply before the train/test split
+    without leaking test-set information. Contrast with imputation/scaling/encoding,
+    which DO learn from data and must live inside preprocessing.py's Pipeline, fitted
+    on training folds only.
+    """
+    out = df.copy()
+
+    n_before = len(out)
+    out = out.drop_duplicates(subset=config.COLUMN_NAMES, keep="first").reset_index(drop=True)
+    n_dropped_dupes = n_before - len(out)
+
+    out = out.drop(columns=config.DROPPED_COLUMNS)
+
+    out[config.BINARY_TARGET_COLUMN] = (out[config.RAW_TARGET_COLUMN] > 0).astype(int)
+    out = out.drop(columns=[config.RAW_TARGET_COLUMN])
+
+    print(f"apply_data_decisions: dropped {n_dropped_dupes} duplicate rows "
+          f"({n_before} -> {len(out)}), dropped columns {config.DROPPED_COLUMNS}, "
+          f"binarized '{config.RAW_TARGET_COLUMN}' -> '{config.BINARY_TARGET_COLUMN}'")
+    return out
+
+
+def split_and_save(df: pd.DataFrame, save: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Stratified train/test split on the binary target, fixed seed, held out before
+    anything else (imputation, scaling, encoding, feature selection) touches the data.
+    """
+    train_df, test_df = train_test_split(
+        df,
+        test_size=config.TEST_SIZE,
+        random_state=config.RANDOM_SEED,
+        stratify=df[config.BINARY_TARGET_COLUMN],
+    )
+    train_df = train_df.reset_index(drop=True)
+    test_df = test_df.reset_index(drop=True)
+
+    if save:
+        config.DATA_PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+        train_df.to_csv(config.TRAIN_CSV, index=False)
+        test_df.to_csv(config.TEST_CSV, index=False)
+
+    return train_df, test_df
 
 
 def print_data_dictionary() -> None:
@@ -157,3 +206,26 @@ if __name__ == "__main__":
     print("Schema validation PASSED: row counts and columns match heart-disease.names exactly.")
 
     profile(data)
+
+    print("\n" + "=" * 90)
+    print("APPLYING PHASE 1 DECISIONS (deterministic, pre-split)")
+    print("=" * 90)
+    cleaned = apply_data_decisions(data)
+    print(f"\nFinal feature columns ({len(config.FEATURE_COLUMNS)}): {config.FEATURE_COLUMNS}")
+    print(f"Target: '{config.BINARY_TARGET_COLUMN}' (binary)")
+
+    print("\n" + "=" * 90)
+    print("PHASE 2: STRATIFIED TRAIN/TEST SPLIT")
+    print("=" * 90)
+    train_data, test_data = split_and_save(cleaned, save=True)
+    print(f"Train: {len(train_data)} rows, Test: {len(test_data)} rows "
+          f"(test_size={config.TEST_SIZE}, seed={config.RANDOM_SEED})")
+    print(f"Saved to {config.TRAIN_CSV} and {config.TEST_CSV}")
+    print("\nTrain target balance:")
+    print(train_data[config.BINARY_TARGET_COLUMN].value_counts(normalize=True).sort_index().to_string())
+    print("\nTest target balance:")
+    print(test_data[config.BINARY_TARGET_COLUMN].value_counts(normalize=True).sort_index().to_string())
+    print("\nTrain site distribution:")
+    print(train_data["site"].value_counts().to_string())
+    print("\nTest site distribution:")
+    print(test_data["site"].value_counts().to_string())
