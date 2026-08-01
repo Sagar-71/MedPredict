@@ -142,3 +142,22 @@ CV_SCORING = {
 MLFLOW_DB_PATH = PROJECT_ROOT / "mlflow.db"
 MLFLOW_TRACKING_URI = f"sqlite:///{MLFLOW_DB_PATH.as_posix()}"
 MLFLOW_EXPERIMENT_NAME = "medpredict-heart-disease"
+
+# Bumped manually when the modeling approach changes (feature set, model class, or
+# the fix in Phase 9 to chol/trestbps encoded as zero -- this is v1 of the corrected
+# pipeline). Returned by the API alongside every prediction.
+MODEL_VERSION = "1.0.0"
+
+# API request-schema bounds: a light clinical buffer around the real observed
+# training-data range (see RESULTS.md's data quality section for the actual min/max),
+# not the exact training range, since strictly rejecting anything outside the 734
+# training rows would be too narrow to be a usable clinical API. The model was only
+# validated within roughly the training distribution, so predictions near these
+# boundaries should be treated with more caution -- noted in the API's docstring.
+FEATURE_BOUNDS = {
+    "age": (18, 100),
+    "trestbps": (70, 220),
+    "chol": (80, 650),
+    "thalach": (60, 220),
+    "oldpeak": (-3.0, 7.0),
+}

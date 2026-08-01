@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-reproduce:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run tests
+        run: pytest tests/ -v
+
+      - name: Run pipeline (reproduces RESULTS.md)
+        run: python run_pipeline.py
+
+      - name: Verify artifacts
+        run: |
+          set -eu
+          for f in \
+            data/processed/train.csv \
+            data/processed/test.csv \
+            reports/calibration_curve.png \
+            reports/permutation_importance.png \
+            reports/shap_importance.png \
+            reports/drift_report_unshifted.html \
+            reports/drift_report_shifted.html \
+          ; do
+            if [ ! -s "$f" ]; then
+              echo "MISSING or EMPTY artifact: $f"
+              exit 1
+            fi
+            echo "OK: $f"
+          done
+
+      - name: API smoke test
+        run: |
+          python -m uvicorn src.api_server:app --port 8000 &
+          SERVER_PID=$!
+          timeout 30 bash -c 'until curl -sf http://localhost:8000/health >/dev/null; do sleep 1; done'
+          curl -sf http://localhost:8000/health
+          curl -sf -X POST http://localhost:8000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"age":57,"sex":1,"cp":4,"trestbps":140,"chol":241,"fbs":0,"restecg":0,"thalach":123,"exang":1,"oldpeak":0.2,"slope":2}'
+          kill $SERVER_PID
