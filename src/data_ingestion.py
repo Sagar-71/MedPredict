@@ -124,6 +124,22 @@ def split_and_save(df: pd.DataFrame, save: bool = True) -> tuple[pd.DataFrame, p
     return train_df, test_df
 
 
+def get_train_test_data(save: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Full in-memory pipeline: download, clean, split -- no dependency on a
+    previously-saved train.csv/test.csv. Deterministic (fixed seed), so this
+    always reproduces the exact same split saved to disk by the CLI pipeline.
+
+    Use this in anything that must work standalone without the pipeline having
+    been run first (the API, the dashboard, tests). Downstream pipeline scripts
+    (train.py, interpret.py, mlflow_tracking.py) intentionally use
+    train.load_train_data() instead, which reads the canonical saved split --
+    that's correct for them, since they're meant to run after data_ingestion.py.
+    """
+    raw = download_raw(save=save)
+    cleaned = apply_data_decisions(raw)
+    return split_and_save(cleaned, save=save)
+
+
 def print_data_dictionary() -> None:
     print("=" * 90)
     print("DATA DICTIONARY  (source: heart-disease.names, section 7)")

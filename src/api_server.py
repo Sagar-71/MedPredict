@@ -5,6 +5,11 @@ hyperparameters selected in Phase 5 (same approach as interpret.py/mlflow_tracki
 evaluate.select_final_hyperparameters), not loaded from a pickled artifact -- this
 keeps the API self-contained and reproducible from a fresh clone without depending on
 a specific MLflow run_id.
+
+Training data comes from data_ingestion.get_train_test_data() (in-memory download +
+clean + split), not train.load_train_data() (which reads a saved train.csv) -- this
+service must start correctly even if the CLI pipeline has never been run, e.g. on a
+fresh clone where only `pip install` has happened so far.
 """
 
 from contextlib import asynccontextmanager
@@ -14,14 +19,15 @@ import pandas as pd
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
-from src import config, evaluate, train
+from src import config, data_ingestion, evaluate, train
 
 MODEL_STATE: dict = {}
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    X, y = train.load_train_data()
+    train_df, _ = data_ingestion.get_train_test_data(save=False)
+    X, y = train_df[config.FEATURE_COLUMNS], train_df[config.BINARY_TARGET_COLUMN]
     MODEL_STATE["pipeline"] = evaluate.select_final_hyperparameters(
         train.build_logreg_pipeline(), train.LOGREG_PARAM_GRID, X, y,
     )

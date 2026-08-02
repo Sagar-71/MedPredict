@@ -18,14 +18,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pandas as pd
 import streamlit as st
 
-from src import config, evaluate, train
+from src import config, data_ingestion, evaluate, train
 
 st.set_page_config(page_title="MedPredict", page_icon="🫀")
 
 
 @st.cache_resource
 def load_pipeline():
-    X, y = train.load_train_data()
+    # In-memory download+clean+split, not train.load_train_data() (reads a saved
+    # train.csv) -- this must work even if the CLI pipeline has never been run.
+    train_df, _ = data_ingestion.get_train_test_data(save=False)
+    X, y = train_df[config.FEATURE_COLUMNS], train_df[config.BINARY_TARGET_COLUMN]
     return evaluate.select_final_hyperparameters(train.build_logreg_pipeline(), train.LOGREG_PARAM_GRID, X, y)
 
 
